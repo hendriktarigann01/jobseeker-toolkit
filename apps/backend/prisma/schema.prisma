@@ -1,0 +1,403 @@
+// Job Seeker Toolkit — Prisma Schema
+// Covers all tables listed in the architecture doc:
+// users, subscriptions, credits, resumes, resume_scores, cover_letters,
+// job_descriptions, interview_sessions, interview_answers,
+// salary_history, notice_history, activity_logs
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum MembershipTier {
+  GUEST
+  FREE
+  PREMIUM
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELED
+  EXPIRED
+  PAST_DUE
+}
+
+enum AuthProvider {
+  EMAIL
+  GOOGLE
+  LINKEDIN
+}
+
+enum FeatureKey {
+  ATS_RESUME_BUILDER
+  RESUME_SCORE
+  COVER_LETTER
+  CANVA_TO_ATS
+  INTERVIEW_SIMULATOR
+  SALARY_CALCULATOR
+  NOTICE_PERIOD_CALCULATOR
+}
+
+enum AiProvider {
+  OPENAI
+  GEMINI
+  OPENROUTER
+  LOCAL
+}
+
+enum ResumeTemplateTier {
+  FREE
+  PREMIUM
+}
+
+enum InterviewSessionStatus {
+  IN_PROGRESS
+  COMPLETED
+  ABANDONED
+}
+
+enum CreditTransactionType {
+  GRANT
+  SPEND
+  REFUND
+  TOPUP
+}
+
+// ---------------------------------------------------------------------------
+// Users & Auth
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  passwordHash String?      @map("password_hash") // null for OAuth-only accounts
+  name         String?
+  avatarUrl    String?      @map("avatar_url")
+  authProvider AuthProvider @default(EMAIL) @map("auth_provider")
+  tier         MembershipTier @default(FREE)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  subscription      Subscription?
+  creditAccount     CreditAccount?
+  creditTransactions CreditTransaction[]
+  resumes           Resume[]
+  resumeScores      ResumeScore[]
+  coverLetters      CoverLetter[]
+  jobDescriptions   JobDescription[]
+  interviewSessions InterviewSession[]
+  salaryHistory     SalaryHistory[]
+  noticeHistory     NoticeHistory[]
+  activityLogs      ActivityLog[]
+  refreshTokens     RefreshToken[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  tokenHash String   @map("token_hash")
+  expiresAt DateTime @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// ---------------------------------------------------------------------------
+// Subscriptions & Credits
+// ---------------------------------------------------------------------------
+
+model Subscription {
+  id                 String             @id @default(cuid())
+  userId             String             @unique @map("user_id")
+  tier               MembershipTier     @default(FREE)
+  status             SubscriptionStatus @default(ACTIVE)
+  provider           String? // e.g. "stripe", "midtrans"
+  externalCustomerId String?            @map("external_customer_id")
+  externalSubId      String?            @map("external_sub_id")
+  currentPeriodStart DateTime?          @map("current_period_start")
+  currentPeriodEnd   DateTime?          @map("current_period_end")
+  cancelAtPeriodEnd  Boolean            @default(false) @map("cancel_at_period_end")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+/// Running credit balance per user. Kept separate from transactions for fast reads.
+model CreditAccount {
+  id        String   @id @default(cuid())
+  userId    String   @unique @map("user_id")
+  balance   Int      @default(100)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("credits")
+}
+
+/// Immutable ledger of every credit-affecting event (spend, grant, refund, topup).
+model CreditTransaction {
+  id            String                 @id @default(cuid())
+  userId        String                 @map("user_id")
+  feature       FeatureKey?
+  type          CreditTransactionType
+  amount        Int // positive for grant/refund/topup, negative for spend
+  balanceAfter  Int                    @map("balance_after")
+  metadata      Json?
+  createdAt     DateTime               @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("credit_transactions")
+}
+
+// ---------------------------------------------------------------------------
+// 1. ATS Resume Builder (no AI)
+// ---------------------------------------------------------------------------
+
+model ResumeTemplate {
+  id          String             @id @default(cuid())
+  name        String
+  tier        ResumeTemplateTier @default(FREE)
+  previewUrl  String?            @map("preview_url")
+  isActive    Boolean            @default(true) @map("is_active")
+  createdAt   DateTime           @default(now()) @map("created_at")
+
+  resumes Resume[]
+
+  @@map("resume_templates")
+}
+
+model Resume {
+  id         String  @id @default(cuid())
+  userId     String  @map("user_id")
+  templateId String? @map("template_id")
+  title      String
+  data       Json // structured form data: contact, summary, skills, experience, education, projects
+  pdfUrl     String? @map("pdf_url")
+  docxUrl    String? @map("docx_url")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  template     ResumeTemplate? @relation(fields: [templateId], references: [id])
+  resumeScores ResumeScore[]
+  coverLetters CoverLetter[]
+
+  @@index([userId])
+  @@map("resumes")
+}
+
+// ---------------------------------------------------------------------------
+// 2. Resume Score (Rule Engine + optional AI)
+// ---------------------------------------------------------------------------
+
+model ResumeScore {
+  id             String   @id @default(cuid())
+  userId         String   @map("user_id")
+  resumeId       String?  @map("resume_id") // nullable: user may upload a raw file instead of using a builder resume
+  sourceFileUrl  String?  @map("source_file_url")
+  score          Int // 0-100
+  ruleViolations Json // array of { code, message, severity } — always populated, no AI needed
+  aiFeedback     String?  @map("ai_feedback") // only set when user explicitly requested AI help
+  usedAi         Boolean  @default(false) @map("used_ai")
+  aiProvider     AiProvider? @map("ai_provider")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resume Resume? @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@map("resume_scores")
+}
+
+// ---------------------------------------------------------------------------
+// 3. Cover Letter AI
+// ---------------------------------------------------------------------------
+
+model JobDescription {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  title     String
+  company   String?
+  rawText   String   @map("raw_text")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  coverLetters CoverLetter[]
+
+  @@index([userId])
+  @@map("job_descriptions")
+}
+
+model CoverLetter {
+  id               String     @id @default(cuid())
+  userId           String     @map("user_id")
+  resumeId         String     @map("resume_id")
+  jobDescriptionId String     @map("job_description_id")
+  content          String
+  tone             String     @default("formal")
+  aiProvider       AiProvider
+  cacheKey         String     @map("cache_key") // hash(resume + jd) — reused if unchanged, avoids re-calling AI
+  createdAt        DateTime   @default(now()) @map("created_at")
+
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resume         Resume         @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  jobDescription JobDescription @relation(fields: [jobDescriptionId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([cacheKey])
+  @@map("cover_letters")
+}
+
+// ---------------------------------------------------------------------------
+// 4. Canva Resume -> ATS (AI is fallback only)
+// ---------------------------------------------------------------------------
+
+model ResumeConversion {
+  id              String   @id @default(cuid())
+  userId          String   @map("user_id")
+  sourceFileUrl   String   @map("source_file_url")
+  usedAiFallback  Boolean  @default(false) @map("used_ai_fallback") // true only if parser failed and AI recovered layout
+  resultResumeId  String?  @map("result_resume_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("resume_conversions")
+}
+
+// ---------------------------------------------------------------------------
+// 5. Interview Simulator (question bank = no AI; evaluation = AI)
+// ---------------------------------------------------------------------------
+
+model InterviewQuestion {
+  id       String  @id @default(cuid())
+  category String // e.g. "frontend", "backend", "behavioral"
+  text     String
+  isActive Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  answers InterviewAnswer[]
+
+  @@index([category])
+  @@map("interview_questions")
+}
+
+model InterviewSession {
+  id                   String                 @id @default(cuid())
+  userId               String                 @map("user_id")
+  category             String
+  status               InterviewSessionStatus @default(IN_PROGRESS)
+  totalQuestions       Int                    @map("total_questions")
+  currentQuestionIndex Int                    @default(0) @map("current_question_index")
+  conversationSummary  String?                @map("conversation_summary") // rolling summary, not full transcript
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+  completedAt DateTime? @map("completed_at")
+
+  user    User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers InterviewAnswer[]
+
+  @@index([userId])
+  @@map("interview_sessions")
+}
+
+model InterviewAnswer {
+  id         String   @id @default(cuid())
+  sessionId  String   @map("session_id")
+  questionId String   @map("question_id")
+  answerText String   @map("answer_text")
+  score      Int?
+  feedback   String?
+  aiProvider AiProvider?
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  session  InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  question InterviewQuestion @relation(fields: [questionId], references: [id])
+
+  @@index([sessionId])
+  @@map("interview_answers")
+}
+
+// ---------------------------------------------------------------------------
+// 6. Salary Calculator (no AI, formula-based)
+// ---------------------------------------------------------------------------
+
+model SalaryHistory {
+  id             String   @id @default(cuid())
+  userId         String   @map("user_id")
+  grossSalary    Decimal  @map("gross_salary") @db.Decimal(14, 2)
+  netSalary      Decimal  @map("net_salary") @db.Decimal(14, 2)
+  region         String
+  maritalStatus  String   @map("marital_status")
+  dependents     Int      @default(0)
+  deductions     Json // breakdown: { bpjs, tax, ... }
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("salary_history")
+}
+
+// ---------------------------------------------------------------------------
+// 7. Notice Period Calculator (no AI, date-based)
+// ---------------------------------------------------------------------------
+
+model NoticeHistory {
+  id                String   @id @default(cuid())
+  userId            String   @map("user_id")
+  resignationDate   DateTime @map("resignation_date") @db.Date
+  noticePeriodDays  Int      @map("notice_period_days")
+  effectiveLastDay  DateTime @map("effective_last_day") @db.Date
+  checklistPdfUrl   String?  @map("checklist_pdf_url") // premium: export checklist as PDF
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("notice_history")
+}
+
+// ---------------------------------------------------------------------------
+// Cross-cutting: Activity Logs
+// ---------------------------------------------------------------------------
+
+model ActivityLog {
+  id        String      @id @default(cuid())
+  userId    String?     @map("user_id") // nullable to allow guest activity logging
+  action    String // e.g. "resume.created", "cover_letter.generated"
+  feature   FeatureKey?
+  metadata  Json?
+  ipAddress String?     @map("ip_address")
+  userAgent String?     @map("user_agent")
+  createdAt DateTime    @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@map("activity_logs")
+}

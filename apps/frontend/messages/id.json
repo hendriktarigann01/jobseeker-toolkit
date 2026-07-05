@@ -1,0 +1,31 @@
+{
+  "common": {
+    "appName": "Job Seeker Toolkit",
+    "loading": "Memuat...",
+    "save": "Simpan",
+    "cancel": "Batal",
+    "delete": "Hapus",
+    "upgrade": "Upgrade ke Premium"
+  },
+  "nav": {
+    "home": "Beranda",
+    "resumeBuilder": "Buat Resume",
+    "resumeScore": "Skor Resume",
+    "coverLetter": "Cover Letter",
+    "interview": "Simulasi Interview",
+    "salaryCalculator": "Kalkulator Gaji",
+    "noticeCalculator": "Kalkulator Notice Period"
+  },
+  "auth": {
+    "login": "Masuk",
+    "register": "Daftar",
+    "loginWithGoogle": "Lanjutkan dengan Google",
+    "email": "Email",
+    "password": "Kata Sandi",
+    "name": "Nama Lengkap"
+  },
+  "home": {
+    "title": "Dapatkan pekerjaan impianmu, lebih cepat.",
+    "subtitle": "Toolkit berbasis AI untuk resume, cover letter, dan persiapan interview — hemat waktu dan biaya."
+  }
+}

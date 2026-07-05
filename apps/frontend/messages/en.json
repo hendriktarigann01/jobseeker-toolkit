@@ -1,0 +1,31 @@
+{
+  "common": {
+    "appName": "Job Seeker Toolkit",
+    "loading": "Loading...",
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "upgrade": "Upgrade to Premium"
+  },
+  "nav": {
+    "home": "Home",
+    "resumeBuilder": "Resume Builder",
+    "resumeScore": "Resume Score",
+    "coverLetter": "Cover Letter",
+    "interview": "Interview Simulator",
+    "salaryCalculator": "Salary Calculator",
+    "noticeCalculator": "Notice Period Calculator"
+  },
+  "auth": {
+    "login": "Log In",
+    "register": "Sign Up",
+    "loginWithGoogle": "Continue with Google",
+    "email": "Email",
+    "password": "Password",
+    "name": "Full Name"
+  },
+  "home": {
+    "title": "Land your next job, faster.",
+    "subtitle": "AI-assisted tools for resumes, cover letters, and interview prep — built to save you time and money."
+  }
+}
